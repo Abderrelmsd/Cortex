@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RepositoryUrl>https://github.com/Abderrelmsd/Cortex</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/Abderrelmsd/Cortex</PackageProjectUrl>
+    <PackageId>Cortex</PackageId>
+    <Description>Provider-agnostic LLM chat with tool use: one model for messages, tools and tool results, with adapters for Claude (Anthropic API or Amazon Bedrock) and Ollama for local development.</Description>
+    <RootNamespace>Cortex</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Anthropic" Version="13.17.0" />
+    <PackageReference Include="Anthropic.Bedrock" Version="1.1.0" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.12" />
+    <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.12" />
+    <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.12" />
+    <PackageReference Include="Microsoft.Extensions.Configuration.Binder" Version="10.0.12" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Cortex.Tests" />
+  </ItemGroup>
+</Project>
