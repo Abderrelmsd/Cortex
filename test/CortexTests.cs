@@ -2,7 +2,9 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Anthropic.Models.Messages;
 using Cortex.Anthropic;
+using Cortex.Gemini;
 using Cortex.Ollama;
+using Cortex.OpenAi;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -103,8 +105,11 @@ public class CortexTests
     }
 
     [Theory]
-    [InlineData(null, null, "anthropic.claude-opus-5-5")]
+    [InlineData(null, null, "claude-opus-5-5")]
+    [InlineData("bedrock", null, "anthropic.claude-opus-5-5")]
     [InlineData("anthropic", null, "claude-opus-5-5")]
+    [InlineData("openai", null, "gpt-5")]
+    [InlineData("gemini", "gemini-3-pro", "gemini-3-pro")]
     [InlineData("ollama", null, "qwen3:8b")]
     [InlineData("ollama", "llama3.2", "llama3.2")]
     public void Provider_and_model_come_from_configuration(string? provider, string? model, string expected)
@@ -123,5 +128,96 @@ public class CortexTests
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         using var services = new ServiceCollection().AddCortex(configuration).BuildServiceProvider();
         Assert.Equal(expected, services.GetRequiredService<ICortex>().Model);
+    }
+
+    [Fact]
+    public void OpenAi_request_carries_tool_calls_and_tool_results_by_id()
+    {
+        var request = new CortexRequest("Be brief.",
+        [
+            CortexMessage.User("Find Baltic."),
+            new CortexMessage(CortexRole.Assistant, [new CortexToolCall("call_1", "find_customer", Input)]),
+            new CortexMessage(CortexRole.User, [new CortexToolResult("call_1", "{\"id\":7}")]),
+        ], [Lookup]);
+
+        var body = OpenAiCortex.BuildRequest("gpt-5", request, 500);
+        var messages = body["messages"]!.AsArray();
+        Assert.Equal("system", messages[0]!["role"]!.GetValue<string>());
+        Assert.Equal("call_1", messages[2]!["tool_calls"]![0]!["id"]!.GetValue<string>());
+        Assert.Equal("{\"name\":\"Baltic\"}", messages[2]!["tool_calls"]![0]!["function"]!["arguments"]!.GetValue<string>());
+        Assert.Equal("tool", messages[3]!["role"]!.GetValue<string>());
+        Assert.Equal("call_1", messages[3]!["tool_call_id"]!.GetValue<string>());
+        Assert.Equal(500, body["max_completion_tokens"]!.GetValue<int>());
+        Assert.Equal("find_customer", body["tools"]![0]!["function"]!["name"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void OpenAi_answer_with_tool_calls_stops_for_tools()
+    {
+        var response = OpenAiCortex.ParseResponse(JsonNode.Parse("""
+            {"model":"gpt-5","choices":[{"finish_reason":"tool_calls","message":{"content":null,"tool_calls":[
+              {"id":"call_9","type":"function","function":{"name":"find_customer","arguments":"{\"name\":\"Baltic\"}"}}]}}],
+             "usage":{"prompt_tokens":12,"completion_tokens":5}}
+            """)!, "m");
+        Assert.Equal(CortexStopReason.ToolUse, response.StopReason);
+        Assert.Equal("call_9", response.ToolCalls.Single().Id);
+        Assert.Equal("Baltic", response.ToolCalls.Single().Input.GetProperty("name").GetString());
+        Assert.Equal(new CortexUsage(12, 5), response.Usage);
+    }
+
+    [Fact]
+    public void OpenAi_refusal_is_reported_as_a_refusal()
+    {
+        var response = OpenAiCortex.ParseResponse(JsonNode.Parse("""
+            {"choices":[{"finish_reason":"stop","message":{"content":null,"refusal":"I can't help with that."}}]}
+            """)!, "m");
+        Assert.Equal(CortexStopReason.Refusal, response.StopReason);
+        Assert.Equal("I can't help with that.", response.Text);
+    }
+
+    [Fact]
+    public void Gemini_request_returns_thought_signatures_on_their_part_and_names_function_results()
+    {
+        var request = new CortexRequest("Be brief.",
+        [
+            CortexMessage.User("Find Baltic."),
+            new CortexMessage(CortexRole.Assistant,
+            [
+                new CortexReasoning(GeminiCortex.ProviderName, null, "sig-1"),
+                new CortexToolCall("g_1", "find_customer", Input),
+                new CortexReasoning("claude", "ignored", "x"),
+            ]),
+            new CortexMessage(CortexRole.User, [new CortexToolResult("g_1", "{\"id\":7}")]),
+        ], [Lookup]);
+
+        var body = GeminiCortex.BuildRequest(request, 500);
+        var contents = body["contents"]!.AsArray();
+        var call = contents[1]!["parts"]![0]!;
+        Assert.Equal("model", contents[1]!["role"]!.GetValue<string>());
+        Assert.Equal("sig-1", call["thoughtSignature"]!.GetValue<string>());
+        Assert.Equal("find_customer", call["functionCall"]!["name"]!.GetValue<string>());
+        Assert.Single(contents[1]!["parts"]!.AsArray());
+        var result = contents[2]!["parts"]![0]!["functionResponse"]!;
+        Assert.Equal("find_customer", result["name"]!.GetValue<string>());
+        Assert.Equal(7, result["response"]!["result"]!["id"]!.GetValue<int>());
+        Assert.Equal("Be brief.", body["systemInstruction"]!["parts"]![0]!["text"]!.GetValue<string>());
+        Assert.NotNull(body["tools"]![0]!["functionDeclarations"]![0]!["parametersJsonSchema"]);
+    }
+
+    [Fact]
+    public void Gemini_answer_keeps_the_signature_before_its_call_and_skips_thoughts()
+    {
+        var response = GeminiCortex.ParseResponse(JsonNode.Parse("""
+            {"modelVersion":"gemini-x","candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[
+              {"text":"thinking out loud","thought":true},
+              {"functionCall":{"name":"find_customer","args":{"name":"Baltic"}},"thoughtSignature":"sig-2"}]}}],
+             "usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":4,"thoughtsTokenCount":6}}
+            """)!, "m");
+        Assert.Equal(CortexStopReason.ToolUse, response.StopReason);
+        Assert.IsType<CortexReasoning>(response.Parts[0]);
+        Assert.Equal("find_customer", response.ToolCalls.Single().Name);
+        Assert.DoesNotContain("thinking", response.Text, StringComparison.Ordinal);
+        Assert.Equal(new CortexUsage(10, 10), response.Usage);
+        Assert.Equal("gemini-x", response.Model);
     }
 }

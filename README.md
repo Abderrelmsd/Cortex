@@ -10,13 +10,19 @@ services.AddCortex(configuration);   // section "Cortex"
 
 | Setting | Default | |
 |---|---|---|
-| `Provider` | `bedrock` | `bedrock` (Claude in Amazon Bedrock, AWS credential chain), `anthropic` (Claude API), `ollama` (local) |
-| `Model` | `anthropic.claude-opus-5-5` / `claude-opus-5-5` / `qwen3:8b` | |
+| `Provider` | `anthropic` | `anthropic` (Claude API), `bedrock` (Claude in Amazon Bedrock, AWS credential chain), `openai` (OpenAI or any endpoint with its Chat Completions API), `gemini` (Google Gemini API), `ollama` (local) |
+| `Model` | `claude-opus-5-5` / `anthropic.claude-opus-5-5` / `gpt-5` / `gemini-2.5-pro` / `qwen3:8b` | Set it: model names change faster than this default |
 | `Region` | `eu-central-1` | Bedrock |
-| `ApiKey` | `ANTHROPIC_API_KEY` | Claude API |
+| `ApiKey` | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY` | From the host's secrets |
+| `OpenAiEndpoint` | `https://api.openai.com/v1/` | Any Chat Completions endpoint (Azure OpenAI v1, vLLM, ...) |
+| `GeminiEndpoint` | `https://generativelanguage.googleapis.com/v1beta/` | |
 | `Effort` | model default | `low`, `medium`, `high`, `max` |
 | `MaxTokens` | 16000 | per answer, unless the request says |
 | `OllamaEndpoint` | `http://localhost:11434` | |
+
+OpenAI and Gemini are called over plain HTTP (no SDK): OpenAI's Chat Completions with function calling, and Gemini's
+`generateContent` with function declarations as full JSON Schema (`parametersJsonSchema`). Gemini's thought signatures come
+back as `CortexReasoning` just before the part they belong to and are returned on that part. `Effort` applies to Claude only.
 
 Reasoning parts must be sent back unchanged in the same conversation; they are not the answer. A `Refusal` stop reason means
 the model declined; show the person a plain message. `CortexUnavailableException` means the provider could not answer.

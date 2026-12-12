@@ -3,7 +3,7 @@
     <RepositoryUrl>https://github.com/Abderrelmsd/Cortex</RepositoryUrl>
     <PackageProjectUrl>https://github.com/Abderrelmsd/Cortex</PackageProjectUrl>
     <PackageId>Cortex</PackageId>
-    <Description>Provider-agnostic LLM chat with tool use: one model for messages, tools and tool results, with adapters for Claude (Anthropic API or Amazon Bedrock) and Ollama for local development.</Description>
+    <Description>Provider-agnostic LLM chat with tool use: one model for messages, tools and tool results, with adapters for Claude (the Claude API or Amazon Bedrock), OpenAI (or a compatible endpoint), Google Gemini, and Ollama for local development.</Description>
     <RootNamespace>Cortex</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

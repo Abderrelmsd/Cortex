@@ -5,8 +5,11 @@ public sealed class CortexOptions
 {
     public const string Section = "Cortex";
 
-    /// <summary><c>bedrock</c> (Claude in Amazon Bedrock, the default), <c>anthropic</c> (the Claude API) or <c>ollama</c> (local development).</summary>
-    public string Provider { get; set; } = CortexProviders.Bedrock;
+    /// <summary>
+    /// <c>anthropic</c> (the Claude API, the default), <c>bedrock</c> (Claude in Amazon Bedrock), <c>openai</c> (OpenAI or any
+    /// endpoint with its Chat Completions API), <c>gemini</c> (Google's Gemini API) or <c>ollama</c> (local development).
+    /// </summary>
+    public string Provider { get; set; } = CortexProviders.Anthropic;
 
     /// <summary>The model id; empty means the provider's default (<see cref="CortexProviders"/>).</summary>
     public string? Model { get; set; }
@@ -14,8 +17,17 @@ public sealed class CortexOptions
     /// <summary>The AWS region for Bedrock.</summary>
     public string Region { get; set; } = "eu-central-1";
 
-    /// <summary>The Claude API key (provider <c>anthropic</c>); empty reads <c>ANTHROPIC_API_KEY</c>.</summary>
+    /// <summary>
+    /// The provider's API key; empty reads <c>ANTHROPIC_API_KEY</c>, <c>OPENAI_API_KEY</c> or <c>GEMINI_API_KEY</c> for that
+    /// provider. Comes from the host's secrets, never a settings file.
+    /// </summary>
     public string? ApiKey { get; set; }
+
+    /// <summary>The Chat Completions API's base address (provider <c>openai</c>).</summary>
+    public Uri OpenAiEndpoint { get; set; } = new("https://api.openai.com/v1/");
+
+    /// <summary>The Gemini API's base address (provider <c>gemini</c>).</summary>
+    public Uri GeminiEndpoint { get; set; } = new("https://generativelanguage.googleapis.com/v1beta/");
 
     /// <summary>How hard Claude thinks: <c>low</c>, <c>medium</c> (the default), <c>high</c> or <c>max</c>.</summary>
     public string? Effort { get; set; }
@@ -35,12 +47,16 @@ public static class CortexProviders
     public const string Bedrock = "bedrock";
     public const string Anthropic = "anthropic";
     public const string Ollama = "ollama";
+    public const string OpenAi = "openai";
+    public const string Gemini = "gemini";
 
     public static string DefaultModel(string provider) => provider switch
     {
         Bedrock => "anthropic.claude-opus-5-5",
         Anthropic => "claude-opus-5-5",
         Ollama => "qwen3:8b",
+        OpenAi => "gpt-5",
+        Gemini => "gemini-2.5-pro",
         _ => throw new ArgumentException($"Unknown Cortex provider '{provider}'.", nameof(provider)),
     };
 }
