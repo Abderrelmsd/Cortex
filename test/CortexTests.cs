@@ -220,4 +220,134 @@ public class CortexTests
         Assert.Equal(new CortexUsage(10, 10), response.Usage);
         Assert.Equal("gemini-x", response.Model);
     }
+
+    [Fact]
+    public async Task OpenAi_streams_text_and_puts_tool_calls_together()
+    {
+        var sent = new Canned("""
+            data: {"model":"glm","choices":[{"delta":{"role":"assistant","content":"Let me "}}]}
+
+            data: {"model":"glm","choices":[{"delta":{"content":"look."}}]}
+            data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"find_customer","arguments":"{\"na"}}]}}]}
+            data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"me\":\"Baltic\"}"}}]},"finish_reason":"tool_calls"}]}
+            data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":5}}
+            data: [DONE]
+            """);
+        var (pieces, response) = await StreamAsync(sent, new CortexOptions { Provider = "openai", Model = "glm", ApiKey = "k" });
+        Assert.Equal(["Let me ", "look."], pieces);
+        Assert.Equal("Let me look.", response.Text);
+        Assert.Equal(CortexStopReason.ToolUse, response.StopReason);
+        Assert.Equal("Baltic", response.ToolCalls.Single().Input.GetProperty("name").GetString());
+        Assert.Equal(new CortexUsage(12, 5), response.Usage);
+        Assert.Contains("\"stream\":true", sent.Body, StringComparison.Ordinal);
+        Assert.Equal("Bearer k", sent.Authorization);
+    }
+
+    [Fact]
+    public async Task Gemini_streams_text_and_joins_its_pieces()
+    {
+        var (pieces, response) = await StreamAsync(new Canned("""
+            data: {"candidates":[{"content":{"parts":[{"text":"hmm","thought":true}]}}]}
+            data: {"candidates":[{"content":{"parts":[{"text":"Good "}]}}]}
+            data: {"candidates":[{"content":{"parts":[{"text":"day."}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2}}
+            """), new CortexOptions { Provider = "gemini", Model = "g", ApiKey = "k" });
+        Assert.Equal(["Good ", "day."], pieces);
+        Assert.Equal("Good day.", response.Text);
+        Assert.Equal(CortexStopReason.EndTurn, response.StopReason);
+        Assert.Equal(new CortexUsage(3, 2), response.Usage);
+    }
+
+    [Fact]
+    public async Task Ollama_streams_one_document_per_line()
+    {
+        var (pieces, response) = await StreamAsync(new Canned("""
+            {"model":"q","message":{"role":"assistant","content":"Good "},"done":false}
+            {"model":"q","message":{"role":"assistant","content":"day."},"done":false}
+            {"model":"q","message":{"role":"assistant","content":""},"done":true,"done_reason":"stop","prompt_eval_count":3,"eval_count":2}
+            """), new CortexOptions { Provider = "ollama", Model = "q" });
+        Assert.Equal(["Good ", "day."], pieces);
+        Assert.Equal("Good day.", response.Text);
+        Assert.Equal(new CortexUsage(3, 2), response.Usage);
+    }
+
+    [Fact]
+    public async Task Claude_streams_text_and_keeps_its_tool_calls()
+    {
+        var sent = new Canned("""
+            event: message_start
+            data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":9,"output_tokens":1}}}
+
+            event: content_block_start
+            data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+            event: content_block_delta
+            data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Let me "}}
+
+            event: content_block_delta
+            data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"look."}}
+
+            event: content_block_stop
+            data: {"type":"content_block_stop","index":0}
+
+            event: content_block_start
+            data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"find_customer","input":{}}}
+
+            event: content_block_delta
+            data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"name\":\"Baltic\"}"}}
+
+            event: content_block_stop
+            data: {"type":"content_block_stop","index":1}
+
+            event: message_delta
+            data: {"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"output_tokens":20}}
+
+            event: message_stop
+            data: {"type":"message_stop"}
+
+
+            """);
+        var options = new CortexOptions { Model = "claude-opus-5-5" };
+        var claude = new ClaudeCortex(new global::Anthropic.AnthropicClient { ApiKey = "k", HttpClient = new HttpClient(sent) }, "claude-opus-5-5", options);
+        var pieces = new List<string>();
+        var response = await claude.StreamAsync(new CortexRequest("Be brief.", [CortexMessage.User("Hi")], [Lookup]), (t, _) => { pieces.Add(t); return ValueTask.CompletedTask; });
+        Assert.Equal(["Let me ", "look."], pieces);
+        Assert.Equal("Let me look.", response.Text);
+        Assert.Equal(CortexStopReason.ToolUse, response.StopReason);
+        Assert.Equal("Baltic", response.ToolCalls.Single().Input.GetProperty("name").GetString());
+        Assert.Equal(20, response.Usage.OutputTokens);
+    }
+
+    [Fact]
+    public async Task A_refused_key_an_unknown_model_and_a_cut_answer_are_told_apart()
+    {
+        var options = new CortexOptions { Provider = "openai", Model = "m", ApiKey = "k" };
+        Assert.True((await Assert.ThrowsAsync<CortexUnavailableException>(() => StreamAsync(new Canned("{}", System.Net.HttpStatusCode.Unauthorized), options))).KeyRefused);
+        await Assert.ThrowsAsync<CortexRequestException>(() => StreamAsync(new Canned("no such model", System.Net.HttpStatusCode.NotFound), options));
+        Assert.False((await Assert.ThrowsAsync<CortexUnavailableException>(() => StreamAsync(new Canned("""data: {"choices":[{"delta":{"content":"Half"}}]}"""), options))).KeyRefused);
+    }
+
+    private static async Task<(List<string> Pieces, CortexResponse Response)> StreamAsync(Canned answer, CortexOptions options)
+    {
+        var services = new ServiceCollection().AddCortex(new ConfigurationBuilder().Build());
+        services.AddHttpClient(CortexFactory.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => answer);
+        await using var provider = services.BuildServiceProvider();
+        var pieces = new List<string>();
+        var response = await provider.GetRequiredService<ICortexFactory>().Create(options)
+            .StreamAsync(new CortexRequest("Be brief.", [CortexMessage.User("Hi")], [Lookup]), (t, _) => { pieces.Add(t); return ValueTask.CompletedTask; });
+        return (pieces, response);
+    }
+
+    private sealed class Canned(string content, System.Net.HttpStatusCode status = System.Net.HttpStatusCode.OK) : HttpMessageHandler
+    {
+        public string Body { get; private set; } = "";
+
+        public string? Authorization { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Body = await request.Content!.ReadAsStringAsync(cancellationToken);
+            Authorization = request.Headers.Authorization?.ToString();
+            return new HttpResponseMessage(status) { Content = new StringContent(content, System.Text.Encoding.UTF8, "text/event-stream") };
+        }
+    }
 }

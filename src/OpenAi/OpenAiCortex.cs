@@ -1,5 +1,4 @@
-using System.Net;
-using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -18,29 +17,89 @@ internal sealed class OpenAiCortex(HttpClient http, string model, CortexOptions 
     {
         ArgumentNullException.ThrowIfNull(request);
         var body = BuildRequest(model, request, request.MaxTokens ?? options.MaxTokens);
-        JsonNode? answer;
-        try
+        return ParseResponse(await ProviderCalls.AnswerAsync(http, "chat/completions", body, "OpenAI", cancellationToken).ConfigureAwait(false), model);
+    }
+
+    public async Task<CortexResponse> StreamAsync(CortexRequest request, Func<string, CancellationToken, ValueTask> onText, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(onText);
+        var body = BuildRequest(model, request, request.MaxTokens ?? options.MaxTokens);
+        body["stream"] = true;
+        body["stream_options"] = new JsonObject { ["include_usage"] = true };
+        var answer = new StreamedAnswer();
+        await ProviderCalls.StreamAsync(http, "chat/completions", body, "OpenAI", options.Timeout, async chunk =>
         {
-            using var response = await http.PostAsJsonAsync("chat/completions", body, cancellationToken).ConfigureAwait(false);
-            if (response.StatusCode == HttpStatusCode.BadRequest)
+            if (answer.Add(chunk) is { Length: > 0 } text)
             {
-                // The request itself is wrong (a caller's bug), not the provider: say so rather than "unavailable".
-                throw new InvalidOperationException($"OpenAI refused the request: {await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false)}");
+                await onText(text, cancellationToken).ConfigureAwait(false);
+            }
+        }, cancellationToken).ConfigureAwait(false);
+        return ParseResponse(answer.Whole(), model);
+    }
+
+    /// <summary>Puts the pieces of a streamed answer together into the answer the API gives without streaming.</summary>
+    internal sealed class StreamedAnswer
+    {
+        private readonly StringBuilder _content = new();
+        private readonly StringBuilder _refusal = new();
+        private readonly SortedDictionary<int, (string? Id, StringBuilder Name, StringBuilder Arguments)> _calls = [];
+        private string? _finish;
+        private JsonNode? _usage;
+        private string? _model;
+
+        /// <summary>Takes a piece and returns the text it added, if any.</summary>
+        public string? Add(JsonNode chunk)
+        {
+            _model ??= (string?)chunk["model"];
+            _usage = chunk["usage"]?.DeepClone() ?? _usage;
+            var choice = chunk["choices"]?.AsArray().FirstOrDefault();
+            _finish = (string?)choice?["finish_reason"] ?? _finish;
+            var delta = choice?["delta"];
+            foreach (var call in delta?["tool_calls"]?.AsArray() ?? [])
+            {
+                var index = (int?)call?["index"] ?? _calls.Count;
+                var held = _calls.TryGetValue(index, out var found) ? found : (null, new StringBuilder(), new StringBuilder());
+                held.Name.Append((string?)call?["function"]?["name"]);
+                held.Arguments.Append((string?)call?["function"]?["arguments"]);
+                _calls[index] = (held.Id ?? (string?)call?["id"], held.Name, held.Arguments);
             }
 
-            if (!response.IsSuccessStatusCode)
+            _refusal.Append((string?)delta?["refusal"]);
+            var text = (string?)delta?["content"];
+            _content.Append(text);
+            return text;
+        }
+
+        public JsonNode Whole()
+        {
+            if (_finish is null)
             {
-                throw new CortexUnavailableException($"OpenAI answered {(int)response.StatusCode}.");
+                throw new CortexUnavailableException("OpenAI stopped before the answer was complete.");
             }
 
-            answer = await response.Content.ReadFromJsonAsync<JsonNode>(cancellationToken).ConfigureAwait(false);
-        }
-        catch (HttpRequestException ex)
-        {
-            throw new CortexUnavailableException("OpenAI could not be reached.", ex);
-        }
+            var message = new JsonObject { ["content"] = _content.ToString() };
+            if (_refusal.Length > 0)
+            {
+                message["refusal"] = _refusal.ToString();
+            }
 
-        return ParseResponse(answer ?? throw new CortexUnavailableException("OpenAI sent an empty answer."), model);
+            if (_calls.Count > 0)
+            {
+                message["tool_calls"] = new JsonArray([.. _calls.Values.Select(c => (JsonNode)new JsonObject
+                {
+                    ["id"] = c.Id,
+                    ["function"] = new JsonObject { ["name"] = c.Name.ToString(), ["arguments"] = c.Arguments.ToString() },
+                })]);
+            }
+
+            return new JsonObject
+            {
+                ["model"] = _model,
+                ["choices"] = new JsonArray(new JsonObject { ["finish_reason"] = _finish, ["message"] = message }),
+                ["usage"] = _usage,
+            };
+        }
     }
 
     internal static JsonObject BuildRequest(string model, CortexRequest request, int maxTokens)

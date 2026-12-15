@@ -20,6 +20,11 @@ services.AddCortex(configuration);   // section "Cortex"
 | `MaxTokens` | 16000 | per answer, unless the request says |
 | `OllamaEndpoint` | `http://localhost:11434` | |
 
+`ICortex.StreamAsync` is the same turn with its text handed over while the model writes it (all providers); the response it
+returns is complete. `ICortexFactory.Create(options)` builds a model at run time, for example with a customer's own key: keep and
+reuse the result. `CortexUnavailableException.KeyRefused` tells a refused key from an outage, and `CortexRequestException` means
+the request itself was refused (usually an unknown model).
+
 OpenAI and Gemini are called over plain HTTP (no SDK): OpenAI's Chat Completions with function calling, and Gemini's
 `generateContent` with function declarations as full JSON Schema (`parametersJsonSchema`). Gemini's thought signatures come
 back as `CortexReasoning` just before the part they belong to and are returned on that part. `Effort` applies to Claude only.

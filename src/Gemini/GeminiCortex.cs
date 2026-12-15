@@ -1,5 +1,3 @@
-using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -20,30 +18,62 @@ internal sealed class GeminiCortex(HttpClient http, string model, CortexOptions 
     {
         ArgumentNullException.ThrowIfNull(request);
         var body = BuildRequest(request, request.MaxTokens ?? options.MaxTokens);
-        JsonNode? answer;
-        try
-        {
-            using var response = await http.PostAsJsonAsync($"models/{Uri.EscapeDataString(model)}:generateContent", body, cancellationToken)
-                .ConfigureAwait(false);
-            if (response.StatusCode == HttpStatusCode.BadRequest)
-            {
-                throw new InvalidOperationException($"Gemini refused the request: {await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false)}");
-            }
-
-            if (!response.IsSuccessStatusCode)
-            {
-                throw new CortexUnavailableException($"Gemini answered {(int)response.StatusCode}.");
-            }
-
-            answer = await response.Content.ReadFromJsonAsync<JsonNode>(cancellationToken).ConfigureAwait(false);
-        }
-        catch (HttpRequestException ex)
-        {
-            throw new CortexUnavailableException("Gemini could not be reached.", ex);
-        }
-
-        return ParseResponse(answer ?? throw new CortexUnavailableException("Gemini sent an empty answer."), model);
+        return ParseResponse(await ProviderCalls.AnswerAsync(http, Path("generateContent"), body, "Gemini", cancellationToken).ConfigureAwait(false), model);
     }
+
+    public async Task<CortexResponse> StreamAsync(CortexRequest request, Func<string, CancellationToken, ValueTask> onText, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(onText);
+        var body = BuildRequest(request, request.MaxTokens ?? options.MaxTokens);
+        var chunks = new List<JsonNode>();
+        await ProviderCalls.StreamAsync(http, Path("streamGenerateContent") + "?alt=sse", body, "Gemini", options.Timeout, async chunk =>
+        {
+            chunks.Add(chunk);
+            foreach (var text in Parts(chunk).Where(p => (bool?)p["thought"] != true).Select(p => (string?)p["text"]).Where(t => !string.IsNullOrEmpty(t)))
+            {
+                await onText(text!, cancellationToken).ConfigureAwait(false);
+            }
+        }, cancellationToken).ConfigureAwait(false);
+        return ParseResponse(Whole(chunks), model);
+    }
+
+    /// <summary>Puts the pieces of a streamed answer together: neighbouring pieces of text become one.</summary>
+    internal static JsonNode Whole(IReadOnlyList<JsonNode> chunks)
+    {
+        if (chunks.Count == 0)
+        {
+            throw new CortexUnavailableException("Gemini sent an empty answer.");
+        }
+
+        var parts = new JsonArray();
+        foreach (var part in chunks.SelectMany(Parts))
+        {
+            if (parts.LastOrDefault() is JsonObject last && Plain(last) && Plain(part))
+            {
+                last["text"] = (string?)last["text"] + (string?)part["text"];
+            }
+            else
+            {
+                parts.Add(part.DeepClone());
+            }
+        }
+
+        var whole = (JsonObject)chunks[^1].DeepClone();
+        if (whole["candidates"]?.AsArray().FirstOrDefault() is JsonObject candidate)
+        {
+            candidate["content"] = new JsonObject { ["role"] = "model", ["parts"] = parts };
+        }
+
+        return whole;
+
+        static bool Plain(JsonObject part) => part.Count == 1 && part.ContainsKey("text");
+    }
+
+    private static IEnumerable<JsonObject> Parts(JsonNode chunk) =>
+        (chunk["candidates"]?.AsArray().FirstOrDefault()?["content"]?["parts"]?.AsArray() ?? []).OfType<JsonObject>();
+
+    private string Path(string method) => $"models/{Uri.EscapeDataString(model)}:{method}";
 
     internal static JsonObject BuildRequest(CortexRequest request, int maxTokens)
     {

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Anthropic;
 using Anthropic.Exceptions;
+using Anthropic.Helpers;
 using Anthropic.Models.Messages;
 
 namespace Cortex.Anthropic;
@@ -18,6 +19,30 @@ internal sealed class ClaudeCortex(IAnthropicClient client, string model, Cortex
     public async Task<CortexResponse> CompleteAsync(CortexRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        return FromMessage(await CallAsync(() => client.Messages.Create(ParametersOf(request), cancellationToken), cancellationToken).ConfigureAwait(false));
+    }
+
+    public async Task<CortexResponse> StreamAsync(CortexRequest request, Func<string, CancellationToken, ValueTask> onText, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(onText);
+        return FromMessage(await CallAsync(async () =>
+        {
+            var whole = new MessageContentAggregator();
+            await foreach (var piece in client.Messages.CreateStreaming(ParametersOf(request), cancellationToken).CollectAsync(whole).WithCancellation(cancellationToken).ConfigureAwait(false))
+            {
+                if (piece.TryPickContentBlockDelta(out var delta) && delta.Delta.TryPickText(out var text))
+                {
+                    await onText(text.Text, cancellationToken).ConfigureAwait(false);
+                }
+            }
+
+            return whole.Message();
+        }, cancellationToken).ConfigureAwait(false));
+    }
+
+    private MessageCreateParams ParametersOf(CortexRequest request)
+    {
         var parameters = new MessageCreateParams
         {
             Model = model,
@@ -26,26 +51,31 @@ internal sealed class ClaudeCortex(IAnthropicClient client, string model, Cortex
             Messages = [.. request.Messages.Select(ToParam)],
             Tools = [.. request.Tools.Select(ToTool)],
         };
-        if (EffortOf(options.Effort) is { } effort)
-        {
-            parameters = parameters with { OutputConfig = new OutputConfig { Effort = effort } };
-        }
+        return EffortOf(options.Effort) is { } effort ? parameters with { OutputConfig = new OutputConfig { Effort = effort } } : parameters;
+    }
 
-        Message message;
+    private static async Task<Message> CallAsync(Func<Task<Message>> call, CancellationToken cancellationToken)
+    {
         try
         {
-            message = await client.Messages.Create(parameters, cancellationToken).ConfigureAwait(false);
+            return await call().ConfigureAwait(false);
         }
-        catch (AnthropicApiException ex) when (ex is not AnthropicBadRequestException)
+        catch (Exception ex) when (ex is AnthropicBadRequestException or AnthropicNotFoundException)
+        {
+            throw new CortexRequestException($"Claude refused the request: {ex.Message}", ex);
+        }
+        catch (Exception ex) when (ex is AnthropicUnauthorizedException or AnthropicForbiddenException)
+        {
+            throw new CortexUnavailableException("Claude refused the key.", ex) { KeyRefused = true };
+        }
+        catch (AnthropicApiException ex)
         {
             throw new CortexUnavailableException("Claude did not answer.", ex);
         }
-        catch (HttpRequestException ex)
+        catch (Exception ex) when (ex is HttpRequestException or IOException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             throw new CortexUnavailableException("Claude could not be reached.", ex);
         }
-
-        return FromMessage(message);
     }
 
     internal static CortexResponse FromMessage(Message message)

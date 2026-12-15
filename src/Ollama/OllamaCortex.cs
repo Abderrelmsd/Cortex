@@ -1,4 +1,4 @@
-using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -8,7 +8,7 @@ namespace Cortex.Ollama;
 /// <see cref="ICortex"/> on a local Ollama (<c>/api/chat</c> with tools), for development without cloud credentials. Ollama's tool
 /// calls carry no ids, so they are numbered here; results go back as <c>tool</c> messages naming the tool.
 /// </summary>
-internal sealed class OllamaCortex(HttpClient http, string model) : ICortex
+internal sealed class OllamaCortex(HttpClient http, string model, TimeSpan timeout) : ICortex
 {
     public string Model => model;
 
@@ -16,23 +16,39 @@ internal sealed class OllamaCortex(HttpClient http, string model) : ICortex
     {
         ArgumentNullException.ThrowIfNull(request);
         var body = BuildRequest(model, request);
-        JsonNode? answer;
-        try
+        return ParseResponse(await ProviderCalls.AnswerAsync(http, "api/chat", body, "Ollama", cancellationToken).ConfigureAwait(false), model);
+    }
+
+    public async Task<CortexResponse> StreamAsync(CortexRequest request, Func<string, CancellationToken, ValueTask> onText, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(onText);
+        var body = BuildRequest(model, request);
+        body["stream"] = true;
+        var content = new StringBuilder();
+        var calls = new JsonArray();
+        JsonNode? last = null;
+        await ProviderCalls.StreamAsync(http, "api/chat", body, "Ollama", timeout, async chunk =>
         {
-            using var response = await http.PostAsJsonAsync("api/chat", body, cancellationToken).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
+            last = chunk;
+            foreach (var call in chunk["message"]?["tool_calls"]?.AsArray() ?? [])
             {
-                throw new CortexUnavailableException($"Ollama answered {(int)response.StatusCode}.");
+                calls.Add(call?.DeepClone());
             }
 
-            answer = await response.Content.ReadFromJsonAsync<JsonNode>(cancellationToken).ConfigureAwait(false);
-        }
-        catch (HttpRequestException ex)
+            if ((string?)chunk["message"]?["content"] is { Length: > 0 } text)
+            {
+                content.Append(text);
+                await onText(text, cancellationToken).ConfigureAwait(false);
+            }
+        }, cancellationToken).ConfigureAwait(false);
+        if ((bool?)last?["done"] != true)
         {
-            throw new CortexUnavailableException("Ollama could not be reached.", ex);
+            throw new CortexUnavailableException("Ollama stopped before the answer was complete.");
         }
 
-        return ParseResponse(answer ?? throw new CortexUnavailableException("Ollama sent an empty answer."), model);
+        last!["message"] = new JsonObject { ["role"] = "assistant", ["content"] = content.ToString(), ["tool_calls"] = calls };
+        return ParseResponse(last, model);
     }
 
     internal static JsonObject BuildRequest(string model, CortexRequest request)

@@ -82,7 +82,30 @@ public interface ICortex
     string Model { get; }
 
     Task<CortexResponse> CompleteAsync(CortexRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The same turn, with its text handed over piece by piece while the model writes it. The returned response is complete, as
+    /// from <see cref="CompleteAsync"/>; a provider that cannot stream hands over the whole text at the end.
+    /// </summary>
+    async Task<CortexResponse> StreamAsync(CortexRequest request, Func<string, CancellationToken, ValueTask> onText, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(onText);
+        var response = await CompleteAsync(request, cancellationToken).ConfigureAwait(false);
+        if (response.Text.Length > 0)
+        {
+            await onText(response.Text, cancellationToken).ConfigureAwait(false);
+        }
+
+        return response;
+    }
 }
 
 /// <summary>The provider failed (unreachable, throttled, refused the credentials).</summary>
-public sealed class CortexUnavailableException(string message, Exception? inner = null) : Exception(message, inner);
+public sealed class CortexUnavailableException(string message, Exception? inner = null) : Exception(message, inner)
+{
+    /// <summary>The provider does not accept the key, so trying again will not help.</summary>
+    public bool KeyRefused { get; init; }
+}
+
+/// <summary>The provider refused the request itself: usually a model name it does not know.</summary>
+public sealed class CortexRequestException(string message, Exception? inner = null) : InvalidOperationException(message, inner);
