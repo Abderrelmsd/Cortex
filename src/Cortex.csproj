@@ -4,6 +4,7 @@
     <PackageProjectUrl>https://github.com/Abderrelmsd/Cortex</PackageProjectUrl>
     <PackageId>Cortex</PackageId>
     <Description>Provider-agnostic LLM chat with tool use: one model for messages, tools and tool results, with adapters for Claude (the Claude API or Amazon Bedrock), OpenAI (or a compatible endpoint), Google Gemini, and Ollama for local development.</Description>
+    <PackageTags>dotnet;csharp;llm;ai;claude;openai;gemini;ollama;tool-use</PackageTags>
     <RootNamespace>Cortex</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
