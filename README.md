@@ -4,9 +4,53 @@ Provider-agnostic LLM chat with tool use. One model (`CortexRequest`, `CortexMes
 `CortexToolCall`, `CortexToolResult`, `CortexReasoning`) and one call, `ICortex.CompleteAsync`: a single turn. The caller runs
 the tools and loops.
 
-```csharp
-services.AddCortex(configuration);   // section "Cortex"
+## Install
+
+```bash
+dotnet add package Cortex
 ```
+
+Requires .NET 10. Packages are published to GitHub Packages, so the feed needs signing in: set `GITHUB_USER` and `GITHUB_TOKEN` (a personal access token with `read:packages`) and use the `nuget.config` in this repository as a template.
+
+## Quick start
+
+```csharp
+services.AddCortex(configuration);   // section "Cortex"; the API key comes from ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY
+```
+
+```json
+{ "Cortex": { "Provider": "anthropic", "Model": "claude-opus-5-5" } }
+```
+
+One call is one turn. This asks a question with no tools:
+
+```csharp
+var response = await cortex.CompleteAsync(new CortexRequest(
+    System: "Answer in one sentence.",
+    Messages: [CortexMessage.User("What is the capital of Estonia?")],
+    Tools: []));
+
+Console.WriteLine(response.Text);
+```
+
+With tools, you run them and loop until the model stops asking:
+
+```csharp
+var messages = new List<CortexMessage> { CortexMessage.User("What is the weather in Tallinn?") };
+while (true)
+{
+    var turn = await cortex.CompleteAsync(new CortexRequest(system, messages, [weatherTool]));
+    messages.Add(turn.AsMessage());
+    if (turn.ToolCalls.Count == 0) { Console.WriteLine(turn.Text); break; }
+
+    messages.Add(new CortexMessage(CortexRole.User,
+        [.. turn.ToolCalls.Select(call => new CortexToolResult(call.Id, RunTool(call)))]));
+}
+```
+
+`weatherTool` is a `CortexTool(name, description, inputSchema)` and `RunTool` is your own code.
+
+## Details
 
 | Setting | Default | |
 |---|---|---|
@@ -31,3 +75,7 @@ back as `CortexReasoning` just before the part they belong to and are returned o
 
 Reasoning parts must be sent back unchanged in the same conversation; they are not the answer. A `Refusal` stop reason means
 the model declined; show the person a plain message. `CortexUnavailableException` means the provider could not answer.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
