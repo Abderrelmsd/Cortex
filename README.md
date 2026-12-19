@@ -7,10 +7,10 @@ the tools and loops.
 ## Install
 
 ```bash
-dotnet add package Cortex
+dotnet add package abderrelmsd.Cortex
 ```
 
-Requires .NET 10. Packages are published to GitHub Packages, so the feed needs signing in: set `GITHUB_USER` and `GITHUB_TOKEN` (a personal access token with `read:packages`) and use the `nuget.config` in this repository as a template.
+Requires .NET 10.
 
 ## Quick start
 
