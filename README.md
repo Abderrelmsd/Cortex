@@ -7,7 +7,7 @@ the tools and loops.
 ## Install
 
 ```bash
-dotnet add package abderrelmsd.Cortex
+dotnet add package Abderrelmsd.Cortex
 ```
 
 Requires .NET 10.
