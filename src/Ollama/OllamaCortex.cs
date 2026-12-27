@@ -96,9 +96,16 @@ internal sealed class OllamaCortex(HttpClient http, string model, TimeSpan timeo
                 });
             }
 
-            if (text.Length > 0)
+            var images = message.Parts.OfType<CortexImage>().Select(i => (JsonNode)i.Base64).ToArray();
+            if (text.Length > 0 || images.Length > 0)
             {
-                messages.Add(new JsonObject { ["role"] = "user", ["content"] = text });
+                var item = new JsonObject { ["role"] = "user", ["content"] = text };
+                if (images.Length > 0)
+                {
+                    item["images"] = new JsonArray(images);
+                }
+
+                messages.Add(item);
             }
         }
 

@@ -19,6 +19,43 @@ public class CortexTests
 
     private static readonly JsonElement Input = JsonDocument.Parse("""{"name":"Baltic"}""").RootElement.Clone();
 
+    private static readonly CortexMessage Picture = CortexMessage.User("What is on it?", new CortexImage(new byte[] { 1, 2, 3 }, "image/PNG"));
+
+    [Fact]
+    public void Claude_sees_a_picture_before_the_question()
+    {
+        var content = JsonDocument.Parse(JsonSerializer.Serialize(ClaudeCortex.ToParam(Picture))).RootElement.GetProperty("content");
+        Assert.Equal("image", content[0].GetProperty("type").GetString());
+        var source = content[0].GetProperty("source");
+        Assert.Equal(("base64", "image/png", "AQID"), (source.GetProperty("type").GetString(), source.GetProperty("media_type").GetString(), source.GetProperty("data").GetString()));
+        Assert.Equal("What is on it?", content[1].GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public void OpenAi_gets_a_picture_as_a_data_address()
+    {
+        var content = OpenAiCortex.BuildRequest("m", new CortexRequest("", [Picture], []), 100)["messages"]![0]!["content"]!.AsArray();
+        Assert.Equal("data:image/png;base64,AQID", (string?)content[0]!["image_url"]!["url"]);
+        Assert.Equal("What is on it?", (string?)content[1]!["text"]);
+    }
+
+    [Fact]
+    public void Gemini_and_Ollama_get_a_picture_in_their_own_way()
+    {
+        var request = new CortexRequest("", [Picture], []);
+        var part = GeminiCortex.BuildRequest(request, 100)["contents"]![0]!["parts"]![0]!["inlineData"]!;
+        Assert.Equal(("image/png", "AQID"), ((string?)part["mimeType"], (string?)part["data"]));
+        var message = OllamaCortex.BuildRequest("m", request)["messages"]![0]!;
+        Assert.Equal(("What is on it?", "AQID"), ((string?)message["content"], (string?)message["images"]![0]));
+    }
+
+    [Fact]
+    public void A_picture_needs_content_and_a_type_the_models_read()
+    {
+        Assert.Throws<ArgumentException>(() => new CortexImage(ReadOnlyMemory<byte>.Empty, "image/png"));
+        Assert.Throws<ArgumentException>(() => new CortexImage(new byte[] { 1 }, "image/tiff"));
+    }
+
     [Fact]
     public void Claude_tool_keeps_properties_and_required()
     {
