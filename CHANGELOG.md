@@ -4,6 +4,8 @@ All notable changes to Cortex are recorded here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-27
+
 ### Changed
 
 - NuGet package ID is now `Abderrelmsd.Cortex` (the `Abderrelmsd.` prefix avoids clashes on nuget.org). Namespaces and assembly names are unchanged. Packages come from nuget.org, so the GitHub Packages feed and its sign-in are gone from `nuget.config` and CI.
