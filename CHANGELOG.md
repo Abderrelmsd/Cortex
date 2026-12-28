@@ -21,6 +21,12 @@ All notable changes to Cortex are recorded here. The format follows [Keep a Chan
 
 - Names of unreleased packages from the feed mapping in `nuget.config`.
 
+## [0.3.1]
+
+### Changed
+
+- Package version raised to 0.3.1 so the `Abderrelmsd.` package can be published to nuget.org; the code is unchanged.
+
 ## [0.3.0]
 
 The version current when this repository was made public. Earlier history was not kept in this file.
