@@ -16,6 +16,38 @@ public abstract record CortexPart;
 /// <summary>Text.</summary>
 public sealed record CortexText(string Text) : CortexPart;
 
+/// <summary>
+/// A picture the person sends, such as a photo or a scan: its bytes and media type (PNG, JPEG, WebP or GIF). The model must
+/// be able to see; one that can't usually refuses the request (<see cref="CortexRequestException"/>).
+/// </summary>
+public sealed record CortexImage : CortexPart
+{
+    /// <summary>The media types every provider here is sent as they are.</summary>
+    public static readonly IReadOnlyList<string> MediaTypes = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+
+    public CortexImage(ReadOnlyMemory<byte> data, string mediaType)
+    {
+        if (data.IsEmpty)
+        {
+            throw new ArgumentException("The picture is empty.", nameof(data));
+        }
+
+        if (!MediaTypes.Contains(mediaType, StringComparer.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException($"Pictures are {string.Join(", ", MediaTypes)}; this is '{mediaType}'.", nameof(mediaType));
+        }
+
+        Data = data;
+        MediaType = mediaType.ToLowerInvariant();
+    }
+
+    public ReadOnlyMemory<byte> Data { get; }
+
+    public string MediaType { get; }
+
+    internal string Base64 => Convert.ToBase64String(Data.Span);
+}
+
 /// <summary>The model asks for a tool to run, with its input as JSON.</summary>
 public sealed record CortexToolCall(string Id, string Name, JsonElement Input) : CortexPart;
 
@@ -32,6 +64,9 @@ public sealed record CortexReasoning(string Provider, string? Text, string? Sign
 public sealed record CortexMessage(CortexRole Role, IReadOnlyList<CortexPart> Parts)
 {
     public static CortexMessage User(string text) => new(CortexRole.User, [new CortexText(text)]);
+
+    /// <summary>A question about pictures; they come before the text, which the models read best.</summary>
+    public static CortexMessage User(string text, params IReadOnlyList<CortexImage> images) => new(CortexRole.User, [.. images, new CortexText(text)]);
 
     public static CortexMessage Assistant(string text) => new(CortexRole.Assistant, [new CortexText(text)]);
 }

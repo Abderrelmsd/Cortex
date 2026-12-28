@@ -50,6 +50,13 @@ while (true)
 
 `weatherTool` is a `CortexTool(name, description, inputSchema)` and `RunTool` is your own code.
 
+Pictures go in the same way, for a model that can see:
+
+```csharp
+var receipt = new CortexImage(await File.ReadAllBytesAsync("receipt.jpg"), "image/jpeg");
+var answer = await cortex.CompleteAsync(new CortexRequest(system, [CortexMessage.User("What is the total?", receipt)], []));
+```
+
 ## Details
 
 | Setting | Default | |

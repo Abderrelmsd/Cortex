@@ -91,6 +91,7 @@ internal sealed class GeminiCortex(HttpClient http, string model, CortexOptions 
                     CortexReasoning => null,   // another provider's reasoning means nothing to Gemini
                     CortexText text when text.Text.Length > 0 => new JsonObject { ["text"] = text.Text },
                     CortexText => null,
+                    CortexImage image => new JsonObject { ["inlineData"] = new JsonObject { ["mimeType"] = image.MediaType, ["data"] = image.Base64 } },
                     CortexToolCall call => Call(call),
                     CortexToolResult result => new JsonObject
                     {

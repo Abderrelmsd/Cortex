@@ -122,6 +122,9 @@ internal sealed class ClaudeCortex(IAnthropicClient client, string model, Cortex
                 case CortexText t when t.Text.Length > 0:
                     blocks.Add(new TextBlockParam { Text = t.Text });
                     break;
+                case CortexImage image:
+                    blocks.Add(new ImageBlockParam { Source = new Base64ImageSource { Data = image.Base64, MediaType = image.MediaType } });
+                    break;
                 case CortexReasoning { Provider: ProviderName, RedactedData: { } data }:
                     blocks.Add(new RedactedThinkingBlockParam { Data = data });
                     break;

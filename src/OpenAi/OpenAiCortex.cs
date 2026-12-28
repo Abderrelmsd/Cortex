@@ -142,7 +142,11 @@ internal sealed class OpenAiCortex(HttpClient http, string model, CortexOptions 
                 });
             }
 
-            if (text.Length > 0)
+            if (message.Parts.OfType<CortexImage>().Any())
+            {
+                messages.Add(new JsonObject { ["role"] = "user", ["content"] = new JsonArray([.. message.Parts.Select(Seen).OfType<JsonNode>()]) });
+            }
+            else if (text.Length > 0)
             {
                 messages.Add(new JsonObject { ["role"] = "user", ["content"] = text });
             }
@@ -165,6 +169,14 @@ internal sealed class OpenAiCortex(HttpClient http, string model, CortexOptions 
 
         return body;
     }
+
+    /// <summary>A part of a message with pictures; text and pictures keep their order.</summary>
+    private static JsonNode? Seen(CortexPart part) => part switch
+    {
+        CortexText { Text.Length: > 0 } text => new JsonObject { ["type"] = "text", ["text"] = text.Text },
+        CortexImage image => new JsonObject { ["type"] = "image_url", ["image_url"] = new JsonObject { ["url"] = $"data:{image.MediaType};base64,{image.Base64}" } },
+        _ => null,
+    };
 
     internal static CortexResponse ParseResponse(JsonNode answer, string model)
     {
