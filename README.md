@@ -10,7 +10,7 @@ the tools and loops.
 dotnet add package Abderrelmsd.Cortex
 ```
 
-Requires .NET 10.
+Requires .NET 11.
 
 ## Quick start
 

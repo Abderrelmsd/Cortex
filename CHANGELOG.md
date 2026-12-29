@@ -4,6 +4,10 @@ All notable changes to Cortex are recorded here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+### Changed
+
+- Requires .NET 11 (was .NET 10), with the newest stable libraries; the package version is 0.5.0.
+
 ## [0.4.0] - 2026-12-27
 
 ### Changed
